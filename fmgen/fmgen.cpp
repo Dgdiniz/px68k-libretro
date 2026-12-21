@@ -790,7 +790,15 @@ int Channel4::StateAction(StateMem *sm, int load, int data_only, const char *sna
 
 	if (load)
 	{
+		// SetAlgorithm points the operators at their inputs again, and clears
+		// operator 0's last two outputs, the feedback a state has just brought
+		// back: they are kept, so the sound after a load is the sound that
+		// followed the save.
+		const ISample last = op[0].out_;
+		const ISample before_last = op[0].out2_;
 		SetAlgorithm(algo_);
+		op[0].out_ = last;
+		op[0].out2_ = before_last;
 		pms = pmtable[op[0].type_][op[0].ms_ & 7];
 	}
 
