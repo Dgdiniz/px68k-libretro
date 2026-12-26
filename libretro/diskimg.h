@@ -37,6 +37,13 @@ int diskimg_store(void);
 /* Stores what the game changed and lets go of every image. */
 void diskimg_reset(void);
 
+/* A file of the machine's own, kept beside the disks'. Reading answers 1 for
+ * one of exactly 'size' bytes, 0 when there is none, and -1 for one of
+ * another size, 'data' being of no use then; writing answers 0 when it could
+ * not be written. */
+int diskimg_read_kept(const char *name, void *data, size_t size);
+int diskimg_write_kept(const char *name, const void *data, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

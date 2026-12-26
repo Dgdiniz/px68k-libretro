@@ -21,3 +21,6 @@ tests/zipdisk/sysinfo_test.exe
 tests/diskimg/diskimg_test
 tests/diskimg/diskimg_test.exe
 tests/diskimg/diskimg_test_tmp/
+tests/sram/sram_test
+tests/sram/sram_test.exe
+tests/sram/sram_test_tmp/

@@ -9,6 +9,7 @@
 #include "../m68000/m68000.h"
 #include "ioc.h"
 #include "sasi.h"
+#include "sram.h"
 #include "irqh.h"
 
 static uint8_t SASI_Buf[256];
@@ -93,6 +94,7 @@ static int16_t SASI_Seek(void)
 		memset(SASI_Buf, 0, 256);
 		return -1;
 	}
+	SRAM_Found();
 	if (file_seek(fp, SASI_Sector<<8, FSEEK_SET)!=(SASI_Sector<<8)) 
 		goto error;
 	if (file_lread(fp, SASI_Buf, 256)!=256)

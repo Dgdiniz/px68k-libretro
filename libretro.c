@@ -3007,6 +3007,7 @@ void retro_unload_game(void)
    FDD_Init();
    for (_d = 0; _d < 2;  _d++) Config.FDDImage[_d][0] = '\0';
    for (_d = 0; _d < 16; _d++) Config.HDImage[_d][0]  = '\0';
+   SRAM_LetGo();
    diskimg_reset();
    px68k_zip_reset();
 
@@ -3710,11 +3711,12 @@ void retro_run(void)
    else
       Keyboard_OSDReleaseAll(); /* PX68K menu: no OSD key may stay held */
 
-   /* What the game wrote on its disks is stored while it runs: a frontend may
-    * go away without closing it. */
+   /* What the game wrote on its disks, and what a program set on the machine,
+    * is stored while it runs: a frontend may go away without closing it. */
    if (diskimg_due())
    {
       FDD_StoreDisks();
+      SRAM_Store();
       diskimg_store();
    }
 

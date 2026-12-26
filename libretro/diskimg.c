@@ -114,10 +114,47 @@ static size_t blocks_in(size_t bytes)
    return (bytes + DISK_BLOCK - 1) / DISK_BLOCK;
 }
 
-static int changes_path(const struct disk_image *d, char *out, size_t size, const char *ending)
+static int kept_path(const char *name, char *out, size_t size, const char *ending)
 {
-   int n = snprintf(out, size, "%s/%s%s", disk_folder, d->name, ending);
+   int n = snprintf(out, size, "%s/%s%s", disk_folder, name, ending);
    return disk_folder[0] && n > 0 && (size_t)n < size;
+}
+
+/* A file of the save directory is written beside the old one and put in its
+ * place, so that a write cut short leaves the old one. */
+static FILE *begin_file(const char *name)
+{
+   char path[1200];
+   FILE *f;
+
+   if (!kept_path(name, path, sizeof(path), ".new"))
+      return NULL;
+   if (!(f = fopen(path, "wb")))
+   {
+      make_folder(disk_folder);
+      f = fopen(path, "wb");
+   }
+   return f;
+}
+
+/* 'ok' says whether all of it was written. */
+static int end_file(FILE *f, const char *name, int ok)
+{
+   char path[1200], fresh[1200];
+
+   if (fclose(f) != 0)
+      ok = 0;
+   if (!kept_path(name, path, sizeof(path), "")
+         || !kept_path(name, fresh, sizeof(fresh), ".new"))
+      return 0;
+   if (ok)
+   {
+      remove(path);
+      ok = rename(fresh, path) == 0;
+   }
+   if (!ok)
+      remove(fresh);
+   return ok;
 }
 
 /* Makes the image 'size' bytes long, the new ones blank. */
@@ -204,7 +241,7 @@ static void put_changes_back(struct disk_image *d)
    size_t size;
    FILE *f;
 
-   if (!changes_path(d, path, sizeof(path), "") || !(f = fopen(path, "rb")))
+   if (!kept_path(d->name, path, sizeof(path), "") || !(f = fopen(path, "rb")))
       return;
    if ((size = read_changes(f, d, 0)) && grow(d, size))
       read_changes(f, d, 1);
@@ -218,24 +255,14 @@ static void put_changes_back(struct disk_image *d)
    fclose(f);
 }
 
-/* Written beside the old file and put in its place, so that a write cut short
- * leaves the old one. */
 static int store_changes(const struct disk_image *d)
 {
-   char path[1200], fresh[1204];
    size_t i, count = blocks_in(d->size);
-   FILE *f;
+   FILE *f = begin_file(d->name);
    int ok;
 
-   if (!changes_path(d, path, sizeof(path), "")
-         || !changes_path(d, fresh, sizeof(fresh), ".new"))
+   if (!f)
       return 0;
-   if (!(f = fopen(fresh, "wb")))
-   {
-      make_folder(disk_folder);
-      if (!(f = fopen(fresh, "wb")))
-         return 0;
-   }
    ok = put32(f, DISK_MAGIC) && put32(f, (uint32_t)d->given) && put32(f, DISK_BLOCK);
    for (i = 0; ok && i < count; i++)
       if (d->changed[i])
@@ -245,16 +272,7 @@ static int store_changes(const struct disk_image *d)
          ok = put32(f, (uint32_t)i) && put32(f, (uint32_t)bytes)
             && fwrite(d->data + at, 1, bytes, f) == bytes;
       }
-   if (fclose(f) != 0)
-      ok = 0;
-   if (ok)
-   {
-      remove(path);
-      ok = rename(fresh, path) == 0;
-   }
-   if (!ok)
-      remove(fresh);
-   return ok;
+   return end_file(f, d->name, ok);
 }
 
 /* The file of changes is named after the bytes the player gave (FNV-1a).
@@ -479,6 +497,28 @@ int diskimg_store(void)
          ok = 0;
    }
    return ok;
+}
+
+int diskimg_read_kept(const char *name, void *data, size_t size)
+{
+   char path[1200];
+   FILE *f;
+   int ok;
+
+   if (!kept_path(name, path, sizeof(path), "") || !(f = fopen(path, "rb")))
+      return 0;
+   ok = fread(data, 1, size, f) == size && getc(f) == EOF;
+   fclose(f);
+   if (!ok && log_cb)
+      log_cb(RETRO_LOG_ERROR, "[PX68K] %s is not of the size it should have: "
+            "it is left as it is, and nothing is kept in its place.\n", path);
+   return ok ? 1 : -1;
+}
+
+int diskimg_write_kept(const char *name, const void *data, size_t size)
+{
+   FILE *f = begin_file(name);
+   return f && end_file(f, name, fwrite(data, 1, size, f) == size);
 }
 
 void diskimg_reset(void)

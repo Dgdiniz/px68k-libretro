@@ -14,6 +14,7 @@
 #include "disk_d88.h"
 #include "disk_xdf.h"
 #include "disk_dim.h"
+#include "sram.h"
 #include "../libretro/diskimg.h"
 
 typedef struct {
@@ -427,6 +428,7 @@ int FDD_Read(int drv, FDCID* id, uint8_t* buf)
 	if ( Read[type] )
 	{
 		FDD_IsReading = 1;
+		SRAM_Found();
 		return Read[type](drv, id, buf);
 	}
 	return 0;

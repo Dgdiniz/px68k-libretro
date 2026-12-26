@@ -9,6 +9,15 @@ void SRAM_Init(void);
 void SRAM_Cleanup(void);
 void SRAM_VirusCheck(void);
 
+/* The machine read a disk: whatever writes on it from here on may be a
+ * program's, and what is there now is what it found. */
+void SRAM_Found(void);
+/* Keeps what a program set on it in the save directory. 0 when it could not
+ * be written, which the next store tries again. */
+int SRAM_Store(void);
+/* Stores it as the game closes. */
+void SRAM_LetGo(void);
+
 void SRAM_UpdateBoot(void);
 void SRAM_WriteEnable(int enable);
 
