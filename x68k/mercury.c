@@ -30,6 +30,7 @@ static int Mcry_SampleCnt      = 0;
 static uint8_t Mcry_Vector     = 255;
 
 extern uint32_t BusErrFlag;
+extern uint32_t BusErrAdr;
 
 uint32_t FASTCALL Mcry_IntCB(uint8_t irq)
 {
@@ -195,7 +196,10 @@ uint8_t FASTCALL Mcry_Read(uint32_t adr)
 	else if ( (adr>=0xecc0c0)&&(adr<=0xecc0c7)&&(adr&1) ) /* Full-bloom version of Mercury OPN */
 		ret = M288_Read((uint8_t)((adr>>1)&3));
 	else if ( adr>=0xecc100 ) /* Bus Error? */
+	{
 		BusErrFlag = 1;
+		BusErrAdr  = adr;
+	}
 	return ret;
 }
 

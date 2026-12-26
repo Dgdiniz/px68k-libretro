@@ -650,8 +650,10 @@ uint8_t FASTCALL MIDI_Read(uint32_t adr)
 
 	if ( (adr<0xeafa01)||(adr>=0xeafa10)||(!Config.MIDI_SW) ) /* 変なアドレスか、 */
 	{
-		/* When MIDI is OFF, a bus error occurs */
+		/* When MIDI is OFF, a bus error occurs. A game that looks for the board
+		 * takes the error as its answer when it names this address. */
 		BusErrFlag = 1;
+		BusErrAdr  = adr;
 		return 0;
 	}
 
@@ -721,8 +723,10 @@ void FASTCALL MIDI_Write(uint32_t adr, uint8_t data)
 {
 	if ( (adr<0xeafa01)||(adr>=0xeafa10)||(!Config.MIDI_SW) )
 	{
-		/* When MIDI is OFF, a bus error occurs */
+		/* When MIDI is OFF, a bus error occurs. A game that looks for the board
+		 * takes the error as its answer when it names this address. */
 		BusErrFlag = 1;
+		BusErrAdr  = adr;
 		return;
 	}
 
