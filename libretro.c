@@ -18,6 +18,7 @@
 
 #include "libretro/winx68k.h"
 #include "libretro/dosio.h"
+#include "libretro/diskimg.h"
 #include "libretro/zipdisk.h"
 #include "midi/midiemu/midiemu_libretro.h"
 #include "libretro/dswin.h"
@@ -323,6 +324,7 @@ struct disk_control_interface_t
    unsigned index;                              /* currect disk index */
    disk_drive cur_drive;                        /* current active drive */
    bool inserted[2];                            /* tray state for FDD0/FDD1, 0 = disk ejected, 1 = disk inserted */
+   unsigned in_drive[2];                        /* index of the disk inserted in FDD0/FDD1 */
 
    char path[MAX_DISKS][MAX_PATH];              /* disk image paths */
    char label[MAX_DISKS][MAX_PATH];             /* disk image base name w/o extension */
@@ -685,6 +687,7 @@ static bool set_eject_state(bool ejected)
    {
       strcpy(Config.FDDImage[disk.cur_drive], disk.path[disk.index]);
       FDD_SetFD(disk.cur_drive, Config.FDDImage[disk.cur_drive], 0);
+      disk.in_drive[disk.cur_drive] = disk.index;
    }
    disk.inserted[disk.cur_drive] = !ejected;
    return true;
@@ -715,8 +718,14 @@ static int get_archive_floppy_mode(void)
    return 3; /* default: Off */
 }
 
+/* The disk in the drive the frontend changes: a set of several starts with its
+ * second one in FDD1, which is that drive unless px68k_disk_drive says FDD0.
+ * With the drive open, the disk chosen to go in. */
 static unsigned get_image_index(void)
 {
+   update_variable_disk_drive_swap();
+   if (disk.inserted[disk.cur_drive])
+      return disk.in_drive[disk.cur_drive];
    return disk.index;
 }
 
@@ -797,6 +806,7 @@ void px68k_disk_menu_sync_zip(int slot, const char *member, int drive)
    snprintf(Config.FDDImage[drive], sizeof(Config.FDDImage[drive]), "%s",
          disk.path[selected]);
    disk.inserted[drive] = true;
+   disk.in_drive[drive] = (unsigned)selected;
 
    /* Boot Only pairs disks only during initial ZIP launch. At Disk Change
     * pairs on manual insertion but not at boot. Off never pairs a second disk. */
@@ -810,6 +820,7 @@ void px68k_disk_menu_sync_zip(int slot, const char *member, int drive)
             snprintf(Config.FDDImage[FDD1], sizeof(Config.FDDImage[FDD1]), "%s",
                   disk.path[selected + 1]);
             disk.inserted[FDD1] = true;
+            disk.in_drive[FDD1] = (unsigned)selected + 1;
          }
          else
          {
@@ -922,6 +933,8 @@ static void disk_swap_interface_init(void)
    disk.cur_drive    = FDD1;
    disk.inserted[0]  = false;
    disk.inserted[1]  = false;
+   disk.in_drive[0]  = 0;
+   disk.in_drive[1]  = 0;
 
    disk.g_initial_disc         = 0;
    disk.g_initial_disc_path[0] = '\0';
@@ -1217,11 +1230,16 @@ static int retro_load_game_internal(const char *argv)
          {
             sprintf((char*)argv, "%s \"%s\" \"%s\"", "px68k", disk.path[0], disk.path[1]);
             disk.inserted[1] = true;
+            disk.in_drive[1] = 1;
          }
          else
+         {
             sprintf((char*)argv, "%s \"%s\"", "px68k", disk.path[0]);
+            disk.inserted[1] = false;
+         }
 
          disk.inserted[0] = true;
+         disk.in_drive[0] = 0;
          parse_cmdline(argv);
       }
    }
@@ -1526,6 +1544,19 @@ static int pmain(int argc, char *argv[])
             /* start menu when running without content */
             /* menu_mode = menu_enter; */
             break;
+      }
+   }
+
+   /* Every disk of a set is opened once, in the set's order: what is written
+    * on disks of the same bytes, two blank ones say, is kept apart by the
+    * order they are met in (libretro/diskimg.c). */
+   {
+      unsigned i;
+      for (i = 0; disk.total_images > 1 && i < disk.total_images; i++)
+      {
+         void *fp = file_open(disk.path[i]);
+         if (fp)
+            file_close(fp);
       }
    }
 
@@ -2876,6 +2907,8 @@ static int load_zip_content(const char *path)
       disk.index       = 0;
       disk.inserted[0] = true;
       disk.inserted[1] = pair ? true : false;
+      disk.in_drive[0] = 0;
+      disk.in_drive[1] = 1;
       snprintf(RPATH, sizeof(RPATH), "%s", disk.path[0]);
       if (pair)
          snprintf(cmdline, sizeof(cmdline), "px68k \"%s\" \"%s\"",
@@ -2974,6 +3007,7 @@ void retro_unload_game(void)
    FDD_Init();
    for (_d = 0; _d < 2;  _d++) Config.FDDImage[_d][0] = '\0';
    for (_d = 0; _d < 16; _d++) Config.HDImage[_d][0]  = '\0';
+   diskimg_reset();
    px68k_zip_reset();
 
    /* Re-arm the one-shot machine boot so the NEXT content load runs
@@ -3063,6 +3097,7 @@ void retro_init(void)
       /* make retro_save_directory the same in case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY is not implemented by the frontend */
       retro_save_directory = retro_system_directory;
    px68k_zip_set_save_directory(retro_save_directory);
+   diskimg_set_save_directory(retro_save_directory);
    
    /* If browse directory is defined use it for StartDir config */
    if (environ_cb(RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY, &browse_dir) && browse_dir)
@@ -3143,6 +3178,7 @@ void retro_deinit(void)
    WinDraw_Cleanup();
 
    SaveConfig();
+   diskimg_reset();
    px68k_zip_reset();
    libretro_supports_input_bitmasks    = 0;
    libretro_supports_midi_output       = 0;
@@ -3673,6 +3709,14 @@ void retro_run(void)
    }
    else
       Keyboard_OSDReleaseAll(); /* PX68K menu: no OSD key may stay held */
+
+   /* What the game wrote on its disks is stored while it runs: a frontend may
+    * go away without closing it. */
+   if (diskimg_due())
+   {
+      FDD_StoreDisks();
+      diskimg_store();
+   }
 
    /* Physical mouse input remains available. Joy2Mouse adds P1 controller
     * movement as a second source without consuming native joystick buttons. */

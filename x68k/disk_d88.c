@@ -143,49 +143,53 @@ d88_set_error:
 }
 
 
-int D88_Eject(int drv)
+/* Hands the disk over, as it is now, to the image it came from. */
+int D88_Store(int drv)
 {
-	int trk, pos;
+	int trk, pos, ret;
 	void *fp;
 
 	if ( !D88File[drv][0] ) return 0;
+	if (!(fp = file_open(D88File[drv]))) return 0;
 
-	if ( !FDD_IsReadOnly(drv) )
+	pos = sizeof(D88_HEADER);
+	for (trk=0; trk<164; trk++)
    {
-      if ((fp = file_open(D88File[drv])))
-      {
-         pos = sizeof(D88_HEADER);
-         for (trk=0; trk<164; trk++)
-         {
-            D88_SECTINFO *si = D88Trks[drv][trk];
-            if ( si )
-               D88Head[drv].trackp[trk] = pos;
-            else
-               D88Head[drv].trackp[trk] = 0;
-            while ( si ) {
-               pos += (sizeof(D88_SECTOR)+si->sect.size);
-               si = si->next;
-            }
-         }
-         D88Head[drv].fd_size = pos;
-         d88_header_swap(&D88Head[drv]);   /* host -> little-endian for the file */
-         file_lwrite(fp, &D88Head[drv], sizeof(D88_HEADER));
-         d88_header_swap(&D88Head[drv]);   /* back to host order */
-         for (trk=0; trk<164; trk++) {
-            D88_SECTINFO *si = D88Trks[drv][trk];
-            while ( si ) {
-               /* length uses the host-order size; swap only for the write */
-               size_t seclen = sizeof(D88_SECTOR) + si->sect.size;
-               d88_sector_swap(&si->sect);
-               file_lwrite(fp, &si->sect, seclen);
-               d88_sector_swap(&si->sect);
-               si = si->next;
-            }
-            D88Trks[drv][trk] = 0;
-         }
-         file_close(fp);
+      D88_SECTINFO *si = D88Trks[drv][trk];
+      if ( si )
+         D88Head[drv].trackp[trk] = pos;
+      else
+         D88Head[drv].trackp[trk] = 0;
+      while ( si ) {
+         pos += (sizeof(D88_SECTOR)+si->sect.size);
+         si = si->next;
       }
    }
+	D88Head[drv].fd_size = pos;
+	d88_header_swap(&D88Head[drv]);   /* host -> little-endian for the file */
+	ret = file_lwrite(fp, &D88Head[drv], sizeof(D88_HEADER))==sizeof(D88_HEADER);
+	d88_header_swap(&D88Head[drv]);   /* back to host order */
+	for (trk=0; trk<164; trk++) {
+      D88_SECTINFO *si = D88Trks[drv][trk];
+      while ( si ) {
+         /* length uses the host-order size; swap only for the write */
+         size_t seclen = sizeof(D88_SECTOR) + si->sect.size;
+         d88_sector_swap(&si->sect);
+         if ( file_lwrite(fp, &si->sect, seclen)!=seclen ) ret = 0;
+         d88_sector_swap(&si->sect);
+         si = si->next;
+      }
+   }
+	file_close(fp);
+	return ret;
+}
+
+
+int D88_Eject(int drv)
+{
+	int trk;
+
+	if ( !D88File[drv][0] ) return 0;
 
 	for (trk=0; trk<164; trk++)
    {

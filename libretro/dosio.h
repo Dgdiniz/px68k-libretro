@@ -68,6 +68,8 @@ int wrap_vfs_readdir(DIRH *rdir);
 #endif
 
 void *file_open(const char *filename);
+/* The file itself, a disk image too. */
+void *file_open_direct(const char *filename);
 void *file_create(const char *filename);
 size_t file_seek(void *handle, long pointer, int16_t mode);
 size_t file_lread(void *handle, void *data, size_t length);

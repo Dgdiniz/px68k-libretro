@@ -14,7 +14,7 @@
 #include "disk_d88.h"
 #include "disk_xdf.h"
 #include "disk_dim.h"
-#include "../libretro/zipdisk.h"
+#include "../libretro/diskimg.h"
 
 typedef struct {
 	int SetDelay[4];
@@ -28,6 +28,7 @@ typedef struct {
 static FDDINFO fdd;
 static int (*SetFD[4])(int, char*)                             = { 0, XDF_SetFD,        D88_SetFD,        DIM_SetFD };
 static int (*Eject[4])(int)                                    = { 0, XDF_Eject,        D88_Eject,        DIM_Eject };
+static int (*Store[4])(int)                                    = { 0, XDF_Store,        D88_Store,        DIM_Store };
 static int (*Seek[4])(int, int, FDCID*)                        = { 0, XDF_Seek,         D88_Seek,         DIM_Seek };
 static int (*ReadID[4])(int, FDCID*)                           = { 0, XDF_ReadID,       D88_ReadID,       DIM_ReadID };
 static int (*WriteID[4])(int, int, uint8_t*, int)        = { 0, XDF_WriteID,      D88_WriteID,      DIM_WriteID };
@@ -37,6 +38,13 @@ static int (*Write[4])(int, FDCID*, uint8_t*, int)       = { 0, XDF_Write,      
 static int (*GetCurrentID[4])(int, FDCID*)                     = { 0, XDF_GetCurrentID, D88_GetCurrentID, DIM_GetCurrentID };
 
 int FDD_IsReading                                              = 0;
+
+/* The format of the disk whose image is held for each drive, and whether the
+ * machine wrote on it since it was last handed over to its image. They are of
+ * the disk that is there, so no part of a savestate, whose machine may have
+ * had another, or none. */
+static int fdd_held[4];
+static int fdd_written[4];
 
 int FDD_StateAction(StateMem *sm, int load, int data_only)
 {
@@ -61,7 +69,15 @@ int FDD_StateAction(StateMem *sm, int load, int data_only)
 	 * so states made while a zip disk was forced read-only still load. */
 	memcpy(live_ronly, fdd.ROnly, sizeof(live_ronly));
 	ret = PX68KSS_StateAction(sm, load, data_only, StateRegs, "X68K_FDD", false);
-	if (load) memcpy(fdd.ROnly, live_ronly, sizeof(live_ronly));
+	if (load) {
+		int i;
+		memcpy(fdd.ROnly, live_ronly, sizeof(live_ronly));
+		/* So does the format, in a drive that had a disk: with another
+		 * disk's, the drive would ask a module that holds nothing. A
+		 * drive the machine had emptied stays empty. */
+		for (i=0; i<4; i++)
+			if ( fdd.Types[i]!=FD_Non ) fdd.Types[i] = fdd_held[i];
+	}
 
 	/* Per-drive head/sector cursors live in the image modules, not in 'fdd'.
 	 * Without them a restore (Run-Ahead rewinds one frame every frame) puts
@@ -92,8 +108,8 @@ int FDD_StateAction(StateMem *sm, int load, int data_only)
 
 		if (load && ret) {
 			for (i=0; i<4; i++) {
-				/* fdd.Types was restored above; only touch the module that
-				 * actually holds this drive's image. */
+				/* Only touch the module that actually holds this
+				 * drive's image. */
 				switch (fdd.Types[i]) {
 				case FD_XDF: XDF_SetCursor(i, xdf[i*2], xdf[i*2+1]); break;
 				case FD_DIM: DIM_SetCursor(i, dim[i*2], dim[i*2+1]); break;
@@ -221,6 +237,27 @@ static int FDD_DetectDiskType(char *filename)
     return fallback;
 }
 
+static void FDD_Written(int drive)
+{
+	fdd_written[drive] = 1;
+	diskimg_touch();
+}
+
+/* Hands every disk the machine wrote on over to its image: while a game runs,
+ * a little after its last write, and before a disk leaves its drive. Only
+ * those: the same image may be in both drives, and one that was not written
+ * would put its old bytes over the other's. */
+void FDD_StoreDisks(void)
+{
+	int i;
+	for (i=0; i<4; i++) {
+		if ( fdd_written[i] ) {
+			fdd_written[i] = 0;
+			if ( Store[fdd_held[i]] ) Store[fdd_held[i]](i);
+		}
+	}
+}
+
 static uint32_t FASTCALL FDD_Int(uint8_t irq)
 {
 	IRQH_IRQCallBack(irq);
@@ -239,12 +276,13 @@ void FDD_SetFD(int drive, char* filename, int readonly)
 	if ( SetFD[type] ) {
 		if ( SetFD[type](drive, filename) ) {
 			fdd.Types[drive]  = type;
+			fdd_held[drive]   = type;
 			fdd.ROnly[drive] |= readonly;
-			/* Disks inside a ZIP must NOT be forced read-only: the member is
-			 * held in memory and writes land in the session copy (and the
-			 * .pxo overlay), so games that save to / write-test their disk
-			 * (e.g. Arcus Odyssey at the end of stage 1) behave exactly as
-			 * they do with an uncompressed image. */
+			/* A disk, in a ZIP or not, is not forced read-only: what is
+			 * written on it is kept apart from the player's file
+			 * (libretro/diskimg.c), so games that save to / write-test
+			 * their disk (e.g. Arcus Odyssey at the end of stage 1) find
+			 * one they can write. */
 			fdd.SetDelay[drive] = 3;
 			fdd.EMask[drive] = 0;
 			fdd.Blink[drive] = 0;
@@ -258,12 +296,14 @@ void FDD_EjectFD(int drive)
 {
 	int type;
 	if ( (drive<0)||(drive>3) ) return;
-	type = fdd.Types[drive];
+	type = fdd_held[drive];
+	FDD_StoreDisks();
 	if ( Eject[type] ) {
 		Eject[type](drive);
-		if ( IOC_IntStat&2 ) IRQH_Int(1, &FDD_Int);
+		if ( (fdd.Types[drive]!=FD_Non)&&(IOC_IntStat&2) ) IRQH_Int(1, &FDD_Int);
 	}
 	fdd.Types[drive] = FD_Non;
+	fdd_held[drive] = FD_Non;
 	fdd.ROnly[drive] = 0;
 	fdd.EMask[drive] = 0;
 	fdd.Blink[drive] = 0;
@@ -302,6 +342,8 @@ void FDD_SetBlink(int drive, int blink)
 void FDD_Init(void)
 {
 	memset(&fdd,0 , sizeof(FDDINFO));
+	memset(fdd_held, 0, sizeof(fdd_held));
+	memset(fdd_written, 0, sizeof(fdd_written));
 	fdd.Access = -1;
 	D88_Init();
 	XDF_Init();
@@ -311,6 +353,7 @@ void FDD_Init(void)
 
 void FDD_Cleanup(void)
 {
+	FDD_StoreDisks();
 	D88_Cleanup();
 	XDF_Cleanup();
 	DIM_Cleanup();
@@ -368,8 +411,10 @@ int FDD_WriteID(int drv, int trk, uint8_t* buf, int num)
 	int type;
 	if ( (drv<0)||(drv>3) ) return 0;
 	type = fdd.Types[drv];
-	if ( WriteID[type] )
+	if ( WriteID[type] ) {
+		FDD_Written(drv);
 		return WriteID[type](drv, trk, buf, num);
+	}
 	return 0;
 }
 
@@ -404,8 +449,10 @@ int FDD_Write(int drv, FDCID* id, uint8_t* buf, int del)
 	int type;
 	if ( (drv<0)||(drv>3) ) return 0;
 	type = fdd.Types[drv];
-	if ( Write[type] )
+	if ( Write[type] ) {
+		FDD_Written(drv);
 		return Write[type](drv, id, buf, del);
+	}
 	return 0;
 }
 

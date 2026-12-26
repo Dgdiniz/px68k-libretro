@@ -36,6 +36,7 @@
 #endif
 
 #include "dosio.h"
+#include "diskimg.h"
 #include "zipdisk.h"
 
 #ifdef _WIN32
@@ -64,7 +65,7 @@ void plusyen(char *s, size_t len)
 
 #ifdef USE_LIBRETRO_VFS
 
-void *file_open(const char *filename)
+void *file_open_direct(const char *filename)
 {
 	void *ret;
 
@@ -101,6 +102,8 @@ void *file_create(const char *filename)
 size_t file_lread(void* handle, void *data, size_t length)
 {
 	int64_t readsize;
+	if (diskimg_owns(handle))
+		return diskimg_read(handle, data, length);
 	if (px68k_zip_owns(handle))
 		return px68k_zip_read(handle, data, length);
 	readsize = filestream_read((RFILE *)handle, data, (int64_t)length);
@@ -112,6 +115,8 @@ size_t file_lread(void* handle, void *data, size_t length)
 size_t file_lwrite(void *handle, void *data, size_t length)
 {
 	int64_t writesize;
+	if (diskimg_owns(handle))
+		return diskimg_write(handle, data, length);
 	if (px68k_zip_owns(handle))
 		return px68k_zip_write(handle, data, length);
 	writesize = filestream_write((RFILE *)handle, data, (int64_t)length);
@@ -137,6 +142,8 @@ char *file_gets(void *handle, char *buffer, size_t length)
 
 int64_t file_tell(void *handle)
 {
+	if (diskimg_owns(handle))
+		return diskimg_tell(handle);
 	if (px68k_zip_owns(handle))
 		return px68k_zip_tell(handle);
 	return filestream_tell((RFILE *)handle);
@@ -154,7 +161,7 @@ int file_eof(void *handle)
 
 #else /* !USE_LIBRETRO_VFS */
 
-void *file_open(const char *filename)
+void *file_open_direct(const char *filename)
 {
 	void *ret;
 	if (px68k_is_zip_virtual_path(filename))
@@ -179,6 +186,8 @@ void *file_create(const char *filename)
 size_t file_lread(void* handle, void *data, size_t length)
 {
 	int64_t readsize;
+	if (diskimg_owns(handle))
+		return diskimg_read(handle, data, length);
 	if (px68k_zip_owns(handle))
 		return px68k_zip_read(handle, data, length);
 	if (read_file(handle, data, length, &readsize) == 0)
@@ -189,6 +198,8 @@ size_t file_lread(void* handle, void *data, size_t length)
 size_t file_lwrite(void *handle, void *data, size_t length)
 {
 	int64_t writesize;
+	if (diskimg_owns(handle))
+		return diskimg_write(handle, data, length);
 	if (px68k_zip_owns(handle))
 		return px68k_zip_write(handle, data, length);
 	if (write_file(handle, data, length, &writesize) == 0)
@@ -205,6 +216,15 @@ int64_t file_tell(void *handle)
 }
 
 #endif /* !USE_LIBRETRO_VFS */
+
+/* A disk image is opened in memory: what a game writes on it never reaches
+ * the file the player gave (diskimg.c). */
+void *file_open(const char *filename)
+{
+	if (diskimg_is_path(filename))
+		return diskimg_open(filename);
+	return file_open_direct(filename);
+}
 
 void file_setcd(const char *exename)
 {

@@ -44,6 +44,7 @@
 
 #include "common.h"
 #include "dosio.h"
+#include "diskimg.h"
 #include "zipdisk.h"
 
 #ifdef _WIN32
@@ -241,6 +242,8 @@ size_t file_seek(void* h, long pos, int16_t whence)
 	int seek_position = -1;
 	int64_t result = 0;
 
+	if (diskimg_owns(h))
+		return diskimg_seek(h, pos, whence);
 	if (px68k_zip_owns(h))
 		return px68k_zip_seek(h, pos, whence);
 
@@ -267,6 +270,11 @@ size_t file_seek(void* h, long pos, int16_t whence)
 
 void file_close(void * h)
 {
+	if (diskimg_owns(h))
+	{
+		diskimg_close(h);
+		return;
+	}
 	if (px68k_zip_owns(h))
 	{
 		px68k_zip_close(h);
@@ -281,6 +289,8 @@ size_t file_seek(void* h, long pos, int16_t whence)
 {
 	struct internal_file *fp;
 	int fd;
+	if (diskimg_owns(h))
+		return diskimg_seek(h, pos, whence);
 	if (px68k_zip_owns(h))
 		return px68k_zip_seek(h, pos, whence);
 	fp = local_lock(h);
@@ -291,6 +301,11 @@ size_t file_seek(void* h, long pos, int16_t whence)
 
 void file_close(void * h)
 {
+        if (diskimg_owns(h))
+        {
+                diskimg_close(h);
+                return;
+        }
         if (px68k_zip_owns(h))
         {
                 px68k_zip_close(h);

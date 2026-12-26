@@ -56,30 +56,31 @@ int XDF_SetFD(int drv, char* filename)
 }
 
 
-int XDF_Eject(int drv)
+/* Hands the disk over, as it is now, to the image it came from. */
+int XDF_Store(int drv)
 {
 	void *fp;
+	int ret;
 
+	if ( !XDFImg[drv] ) return 0;
+	if (!(fp = file_open(XDFFile[drv]))) return 0;
+	file_seek(fp, 0, FSEEK_SET);
+	ret = file_lwrite(fp, XDFImg[drv], 1261568)==1261568;
+	file_close(fp);
+	return ret;
+}
+
+
+int XDF_Eject(int drv)
+{
 	if ( !XDFImg[drv] ) {
 		memset(XDFFile[drv], 0, MAX_PATH);
 		return 0;
-	}
-	if ( !FDD_IsReadOnly(drv) ) {
-		if (!(fp = file_open(XDFFile[drv]))) goto xdf_eject_error;
-		file_seek(fp, 0, FSEEK_SET);
-		if ( file_lwrite(fp, XDFImg[drv], 1261568)!=1261568 ) goto xdf_eject_error;
-		file_close(fp);
 	}
 	free(XDFImg[drv]);
 	XDFImg[drv] = 0;
 	memset(XDFFile[drv], 0, MAX_PATH);
 	return 1;
-
-xdf_eject_error:
-	free(XDFImg[drv]);
-	XDFImg[drv] = 0;
-	memset(XDFFile[drv], 0, MAX_PATH);
-	return 0;
 }
 
 

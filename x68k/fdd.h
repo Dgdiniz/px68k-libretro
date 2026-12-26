@@ -34,6 +34,7 @@ int FDD_ReadDiag(int drv, FDCID* id, FDCID* retid, uint8_t* buf);
 int FDD_Write(int drv, FDCID* id, uint8_t* buf, int del);
 int FDD_IsReady(int drv);
 int FDD_IsReadOnly(int drv);
+void FDD_StoreDisks(void);
 int FDD_GetCurrentID(int drv, FDCID* id);
 void FDD_SetReadOnly(int drv);
 void FDD_SetEMask(int drive, int emask);
