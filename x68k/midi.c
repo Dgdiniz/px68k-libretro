@@ -243,7 +243,7 @@ int MIDI_StateAction(StateMem *sm, int load, int data_only)
 static void MIDI_TransmitNext(void);
 void MIDI_Message(uint8_t mes);
 
-static uint32_t FASTCALL MIDI_Int(uint8_t irq)
+uint32_t FASTCALL MIDI_Int(uint8_t irq)
 {
 	int i;
 
